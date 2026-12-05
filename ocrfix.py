@@ -299,6 +299,62 @@ def normalize(items, ctx):
         it[0] = t
 
 
+NOISE = set('.,;:\'"`|/\\[]{}()_+~^=<>!‘’‚‛“”')
+RIGHT_NOISE = set('|[]{}_\\/~^+=<>')
+LEAD_RE = re.compile(r'^[ \t]*(\S{1,2})[ \t]+(?=\S)')
+RIGHT_RE = re.compile(r'(?<=\S)[ \t]+(\S{1,2})[ \t]*$')
+
+
+def clean_margins(items, ctx):
+    """Remove scanner-shadow debris at the left/right edge of a line.
+
+    Debris is a lone 1-2 character mark separated from the text by whitespace
+    ("] He said", "_ He could", ". ney", "+ light").  Real punctuation is
+    attached to its word, so it is left alone.  Exceptions that are kept:
+    opening curly quotes, a closing quote while a quotation is open in the
+    paragraph, and ellipsis dots.  A lone i / l / | before a lowercase word
+    is a misread capital I ("l said"), not debris, and is turned into "I".
+    """
+    straight = curly = 0
+    for it in items:
+        line, lineno = it
+        if not line.strip():
+            straight = curly = 0
+            continue
+        open_q = straight % 2 == 1 or curly > 0
+        new = line
+        if new.startswith(' ') and not new.startswith('  '):
+            new = new[1:]                     # lone leading space (shadow)
+        m = LEAD_RE.match(new)
+        if m:
+            tok, rest = m.group(1), new[m.end():]
+            if tok in ('i', 'l', '|'):
+                if rest[0].islower():
+                    new = 'I ' + rest
+                    ctx.log(lineno, 'margin', tok, 'I')
+                elif rest[0].isupper() or not rest[0].isalnum():
+                    new = rest
+                    ctx.log(lineno, 'margin', tok, '(removed)')
+            elif all(c in NOISE for c in tok):
+                is_quote = any(c in '"\'’”' for c in tok)
+                keep = (tok[0] in '“‘' or rest[0] in '.,;:'
+                        or (is_quote and open_q))
+                if not keep:
+                    new = rest
+                    ctx.log(lineno, 'margin', tok, '(removed)')
+        m = RIGHT_RE.search(new)
+        if m:
+            tok = m.group(1)
+            before = new[:m.start()]
+            if all(c in RIGHT_NOISE for c in tok) or (
+                    tok in ('.', ',') and before[-1:] in tuple('.!?"”’)')):
+                new = before
+                ctx.log(lineno, 'margin', tok, '(removed, right)')
+        it[0] = new
+        straight += new.count('"')
+        curly += new.count('“') - new.count('”')
+
+
 def decide_hyphen(last, frag, ctx):
     """Return ('join'|'keep', note)."""
     sp = ctx.sp
@@ -414,6 +470,16 @@ def repair(items, ctx):
                 continue
             tok = m.group(0)
             start = at_sentence_start(line, m.start(), prev_end)
+            if tok in ('l', '1'):             # lone misread pronoun "I"
+                before = line[:m.start()].rstrip()
+                after = line[m.end():]
+                if (tok == 'l' and not before[-1:].isdigit()) or (
+                        re.match(r'\s+[a-z]', after)
+                        and (start or before[-1:] in tuple(',"\'”’'))):
+                    out.append(line[last:m.start()] + 'I')
+                    last = m.end()
+                    ctx.log(lineno, 'repair', tok, 'I')
+                    continue
             new, status = fix_token(tok, ctx, start)
             if isinstance(new, list):
                 ctx.unresolved.append((lineno, tok, 'ambiguous: ' + ', '.join(new)))
@@ -451,6 +517,8 @@ def main(argv=None):
     ap.add_argument('-o', '--output', help='output file (default: stdout)')
     ap.add_argument('--straighten', action='store_true',
                     help='convert curly quotes/apostrophes to straight ones')
+    ap.add_argument('--no-margins', action='store_true',
+                    help='skip removal of scan-shadow debris at line edges')
     ap.add_argument('--no-dehyphenate', action='store_true')
     ap.add_argument('--no-repair', action='store_true',
                     help='skip rn->m style letter repair')
@@ -495,6 +563,8 @@ def main(argv=None):
     items = [[t, i + 1] for i, t in enumerate(text.split('\n'))]
 
     normalize(items, ctx)
+    if not args.no_margins:
+        clean_margins(items, ctx)             # before dehyphenation: ". ney" -> "ney"
     ctx.compounds = {m.group(0).lower() for t, _ in items
                      for m in re.finditer(r'[^\W\d_]+(?:-[^\W\d_]+)+', t)}
     ctx.scan(t for t, _ in items)
