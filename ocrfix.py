@@ -358,8 +358,6 @@ def clean_margins(items, ctx):
 def decide_hyphen(last, frag, ctx):
     """Return ('join'|'keep', note)."""
     sp = ctx.sp
-    if last.lower() in ctx.args.keep_prefix:
-        return 'keep', 'prefix'
     joined_ok = sp.valid(last + frag)
     hyph_ok = sp.valid(last) and sp.valid(frag)
     if joined_ok and hyph_ok:                          # both plausible: use document
@@ -372,6 +370,8 @@ def decide_hyphen(last, frag, ctx):
         return 'keep', ''
     if (last + frag).lower() in ctx.counts:
         return 'join', 'document uses joined form'
+    if last.lower() in ctx.args.keep_prefix:      # fallback only: nothing else decides
+        return 'keep', 'prefix'
     return 'join', 'unverified'
 
 
@@ -531,7 +531,8 @@ def main(argv=None):
                     help='leave an unknown word alone if it occurs >= N times and '
                          'its fix never appears in the text (default 3)')
     ap.add_argument('--keep-prefix', default='self,ex,quasi,vice',
-                    help='prefixes that always keep their hyphen when split '
+                    help='prefixes that keep their hyphen when the dictionary '
+                         'cannot decide (joined form not a word, rest not a word) '
                          '(default: %(default)s)')
     ap.add_argument('--speller', default='auto',
                     choices=['auto', 'aspell', 'hunspell', 'hunspell-lib',
