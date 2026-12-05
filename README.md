@@ -1,5 +1,9 @@
 # OCR Fix
 
-Written by Claude. I haven't even tried this yet, but I will later. Just
-need to back it up for now.
+Try to fix common OCR errors. Not super-intelligent but way cheaper than
+asking an LLM to do it.
+
+## Author
+
+Prompted by Brian "Beej Jorgensen" Hall. Written by Claude.
 
